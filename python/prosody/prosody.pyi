@@ -102,8 +102,10 @@ def batch(
     Raises:
         TypeError: If ``factory`` is not callable, or an option value has the
             wrong type.
+        ValueError: If ``max_wait`` is negative.
+        OverflowError: If ``max_size`` or ``max_messages`` is negative.
 
-    Prosody checks the options when the client subscribes.
+    Prosody checks the other limits when the client subscribes.
     """
     ...
 
@@ -282,7 +284,8 @@ class _ProsodyClientApi:
         Raises:
             TypeError: If the handler does not implement all event methods,
                 or a batch does not come from :func:`prosody.batch`.
-            ValueError: If Prosody refuses the options of a batch.
+            ValueError: If Prosody refuses a batch or its options, or if
+                there are more than eight batches.
             RuntimeError: If the consumer is not configured or is already
                 subscribed.
 

@@ -251,9 +251,8 @@ impl ProsodyClient {
     /// # Errors
     ///
     /// Returns a `TypeError` for a batch that `prosody.batch` did not make, a
-    /// `ValueError` for batch options that Prosody refuses, and a
-    /// `PyRuntimeError` if the consumer is not configured or is already
-    /// subscribed.
+    /// `ValueError` for batches that Prosody refuses, and a `PyRuntimeError`
+    /// if the consumer is not configured or is already subscribed.
     #[pyo3(signature = (handler, *batches))]
     fn subscribe<'p>(
         &self,
@@ -274,7 +273,10 @@ impl ProsodyClient {
                     handler.with_batches(registered, handles)
                 })
                 .await
-                .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+                .map_err(|error| match error {
+                    HighLevelClientError::Batch(error) => PyValueError::new_err(error.to_string()),
+                    error => PyRuntimeError::new_err(error.to_string()),
+                })?;
             *current.lock() = Some(retained);
             Ok(())
         })

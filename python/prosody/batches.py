@@ -15,7 +15,7 @@ before it commits the source.
 
 import asyncio
 import inspect
-from contextvars import ContextVar, Token
+from contextvars import ContextVar
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Generic, Optional, Protocol
 
@@ -29,11 +29,10 @@ if TYPE_CHECKING:
 
 B = TypeVar("B")
 
-# The definitions whose ``async with`` blocks the current task is inside. Each
-# handler call runs in its own task, so each call has its own value.
-_held: "ContextVar[tuple[BatchDefinition[Any], ...]]" = ContextVar(
-    "prosody_batches_held", default=()
-)
+# The ``async with`` blocks that the current task entered. A task that starts
+# inside a block gets a copy, so a refusal also covers the tasks that a block
+# awaits. Only a block that is still open counts: a copy can outlive it.
+_held: "ContextVar[tuple[_Scope[Any], ...]]" = ContextVar("prosody_batches_held", default=())
 
 
 class Batch(Protocol):
@@ -94,26 +93,27 @@ class _Scope(Generic[B]):
     Prosody does not flush work that you add to the object after the block.
     """
 
-    __slots__ = ("_context", "_definition", "_lease", "_token")
+    __slots__ = ("_context", "_definition", "_lease")
 
-    _lease: "BatchLease[B]"
-    _token: "Token[tuple[BatchDefinition[Any], ...]]"
+    _lease: "Optional[BatchLease[B]]"
 
     def __init__(self, context: "Context", definition: "BatchDefinition[B]") -> None:
         self._context = context
         self._definition = definition
+        self._lease = None
 
     async def __aenter__(self) -> B:
-        held = _held.get()
-        if any(definition is self._definition for definition in held):
+        held = _open()
+        if any(scope._definition is self._definition for scope in held):
             raise BatchError(
                 f"the batch {self._definition.name} is already open in this task. "
                 "A second block waits for the first one, so it never starts. "
                 "End the first block before the next one."
             )
-        self._lease = await self._context._lease(self._definition)
-        self._token = _held.set((*held, self._definition))
-        return self._lease.object
+        lease = await self._context._lease(self._definition)
+        self._lease = lease
+        _held.set((*held, self))
+        return lease.object
 
     async def __aexit__(
         self,
@@ -121,8 +121,14 @@ class _Scope(Generic[B]):
         exc: Optional[BaseException],
         traceback: Optional[TracebackType],
     ) -> None:
-        _held.reset(self._token)
-        self._lease.release()
+        if self._lease is not None:
+            self._lease.release()
+            self._lease = None
+
+
+def _open() -> "tuple[_Scope[Any], ...]":
+    """The blocks of the current task that are still open."""
+    return tuple(scope for scope in _held.get() if scope._lease is not None)
 
 
 async def _call(
@@ -150,10 +156,10 @@ def _refuse_commit() -> None:
 
     A commit waits for the block to end, so it would never end.
     """
-    held = _held.get()
+    held = _open()
     if held:
         raise BatchError(
-            f"commit() ran inside the async with block of the batch {held[-1].name}. "
+            f"commit() ran inside the async with block of the batch {held[-1]._definition.name}. "
             "A commit waits for the block to end, so it never ends. "
             "Call commit() after the block."
         )
