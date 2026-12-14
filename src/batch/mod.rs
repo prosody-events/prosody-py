@@ -318,11 +318,11 @@ pub(crate) fn definitions(
 ///
 /// Returns a `ValueError` for options that core refuses.
 fn erased(definition: &BatchDefinition, bridge: &Arc<Bridge>) -> PyResult<ErasedDefinition> {
-    let factory = PythonFactory::new(
-        Arc::clone(&definition.factory),
-        definition.class,
-        Arc::clone(bridge),
-    );
+    let factory = PythonFactory {
+        factory: Arc::clone(&definition.factory),
+        class: definition.class,
+        bridge: Arc::clone(bridge),
+    };
     ErasedDefinition::new(
         &definition.name,
         Box::new(factory),

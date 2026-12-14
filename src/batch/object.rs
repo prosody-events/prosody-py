@@ -35,10 +35,10 @@ struct Held {
 /// The factory of one batch definition: a class, or a callable whose result
 /// may be awaitable.
 pub(crate) struct PythonFactory {
-    factory: Arc<Py<PyAny>>,
+    pub(super) factory: Arc<Py<PyAny>>,
     /// The methods of a class, which every object then has.
-    class: Option<BatchMethods>,
-    bridge: Arc<Bridge>,
+    pub(super) class: Option<BatchMethods>,
+    pub(super) bridge: Arc<Bridge>,
 }
 
 impl PythonBatch {
@@ -120,20 +120,6 @@ impl DynBatch for PythonBatch {
     fn abort(&self) -> BoxFuture<'static, Result<(), ErasedBatchError>> {
         let held = Arc::clone(&self.0);
         async move { held.call("abort", None, None).await.map(drop) }.boxed()
-    }
-}
-
-impl PythonFactory {
-    pub(super) fn new(
-        factory: Arc<Py<PyAny>>,
-        class: Option<BatchMethods>,
-        bridge: Arc<Bridge>,
-    ) -> Self {
-        Self {
-            factory,
-            class,
-            bridge,
-        }
     }
 }
 
