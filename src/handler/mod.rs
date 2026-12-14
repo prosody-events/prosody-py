@@ -109,7 +109,6 @@ pub struct PythonHandlerImpl {
     locals: TaskLocals,
     propagator: Arc<TextMapCompositePropagator>,
     env: StateEnv,
-    bridge: Arc<Bridge>,
 }
 
 impl PythonHandler {
@@ -171,7 +170,7 @@ impl PythonHandler {
         let propagator = Arc::new(new_propagator());
         let env = StateEnv::resolve(py, Arc::clone(&propagator))?;
         let bridge = Arc::new(Bridge::resolve(py, locals.clone())?);
-        let batches = Batches::new(Arc::clone(&bridge), Vec::new(), Vec::new());
+        let batches = Batches::new(bridge, Vec::new(), Vec::new());
 
         Ok(Self(
             Arc::new(PythonHandlerImpl {
@@ -186,7 +185,6 @@ impl PythonHandler {
                 locals,
                 propagator,
                 env,
-                bridge,
             }),
             batches,
         ))
@@ -194,7 +192,7 @@ impl PythonHandler {
 
     /// The bridge that the batch factories of this handler use.
     pub fn bridge(&self) -> &Arc<Bridge> {
-        &self.0.bridge
+        &self.1.bridge
     }
 
     /// This handler with the batches of its subscription: `definitions` in
@@ -205,7 +203,7 @@ impl PythonHandler {
         definitions: Vec<Py<BatchDefinition>>,
         handles: Vec<ErasedHandle>,
     ) -> Self {
-        let bridge = Arc::clone(&self.0.bridge);
+        let bridge = Arc::clone(self.bridge());
         Self(self.0, Batches::new(bridge, definitions, handles))
     }
 

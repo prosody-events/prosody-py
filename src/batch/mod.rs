@@ -77,7 +77,7 @@ pub(crate) struct Bridge {
 /// handle. A handler and each of its contexts share it.
 #[derive(Clone, Debug)]
 pub(crate) struct Batches {
-    bridge: Arc<Bridge>,
+    pub(crate) bridge: Arc<Bridge>,
     registered: Arc<[(Py<BatchDefinition>, ErasedHandle)]>,
 }
 
