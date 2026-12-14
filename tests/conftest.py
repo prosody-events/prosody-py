@@ -6,9 +6,57 @@ import pytest
 
 from prosody.prosody import AdminClient
 
-from support import BOOTSTRAP, CASSANDRA_NODES, _make_state_client, _wait
+from support import (
+    BOOTSTRAP,
+    CASSANDRA_KEYSPACE,
+    CASSANDRA_NODES,
+    _make_state_client,
+    _wait,
+    nonce,
+)
 
 os.environ["PROSODY_PEER_BIND_ADDRESS"] = "127.0.0.1:0"
+
+# Hang guard for the schema migration. It is not a measure of the time a
+# migration needs.
+SCHEMA_DEADLINE = 300.0
+
+
+@pytest.fixture(scope="session", autouse=True)
+def cassandra_schema():
+    """Migrate the default keyspace and the test keyspace before the first test.
+
+    Each schema change writes to disk. On a slow CI runner, one change can
+    take more than the 30 second request timeout of the driver. Then client
+    creation fails, but Cassandra continues the change. This fixture creates
+    a client again until the migration is complete. Thus no test creates
+    the schema.
+    """
+    asyncio.run(_migrate("prosody"))
+    asyncio.run(_migrate(CASSANDRA_KEYSPACE))
+
+
+async def _migrate(keyspace):
+    """Create clients for ``keyspace`` until one succeeds or the deadline passes."""
+    from prosody import ProsodyClient
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + SCHEMA_DEADLINE
+    while True:
+        try:
+            client = await ProsodyClient.create(
+                bootstrap_servers=BOOTSTRAP,
+                group_id=f"schema-{nonce()}",
+                probe_port=None,
+                cassandra_nodes=CASSANDRA_NODES,
+                cassandra_keyspace=keyspace,
+            )
+        except RuntimeError:
+            if loop.time() > deadline:
+                raise
+            continue
+        await client.shutdown()
+        return
 
 
 @pytest.fixture
