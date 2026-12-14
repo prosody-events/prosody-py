@@ -5,10 +5,11 @@ This module provides type information and documentation for the Prosody library,
 which offers high-performance Python bindings for Kafka message handling.
 """
 from datetime import timedelta
-from typing import AsyncIterator, Dict, List, Literal, Mapping, Optional, Sequence, TypeAlias, TypeVar, Union
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Generic, List, Literal, Mapping, Optional, Sequence, TypeAlias, TypeVar, Union, overload
 from typing_extensions import Self
 
 from prosody import EventHandler
+from prosody.batches import Batch
 from prosody.message import JSONInput, JSONValue
 from prosody.request import Outcome
 from prosody.state import (
@@ -25,6 +26,7 @@ P = TypeVar("P")
 R = TypeVar("R")
 T = TypeVar("T")
 V = TypeVar("V")
+B = TypeVar("B", bound=Batch)
 
 # Every keyed-state collection definition accepted by ``state_collections``.
 StateDefinition: TypeAlias = Union[
@@ -43,6 +45,67 @@ Duration: TypeAlias = Union[float, timedelta]
 
 # Define a StringOrList type alias for parameters that accept either a string or a list of strings
 StringOrList: TypeAlias = Union[str, List[str]]
+
+class BatchDefinition(Generic[T]):
+    """A batch definition that :func:`batch` makes.
+
+    Give it to ``subscribe``, and use it in a handler with
+    ``async with context.batch(definition) as objects``.
+    """
+
+    @property
+    def name(self) -> str:
+        """The batch name in errors, logs, and spans: the factory's ``__qualname__``."""
+        ...
+
+class BatchLease(Generic[T]):
+    """The lease of one batch object for one ``async with`` block."""
+
+    @property
+    def object(self) -> T: ...
+    def release(self) -> None: ...
+
+@overload
+def batch(
+    factory: Callable[[], Awaitable[B]],
+    *,
+    max_wait: Optional[Duration] = None,
+    max_size: Optional[int] = None,
+    max_messages: Optional[int] = None,
+) -> BatchDefinition[B]: ...
+@overload
+def batch(
+    factory: Callable[[], B],
+    *,
+    max_wait: Optional[Duration] = None,
+    max_size: Optional[int] = None,
+    max_messages: Optional[int] = None,
+) -> BatchDefinition[B]:
+    """Define a batch from a class or a factory.
+
+    ``factory`` makes one object for each key and attempt, and the group
+    object of a group flush. Pass a class to name the methods up front.
+    Prosody then checks them when the client subscribes. A callable may do
+    I/O, and an async callable is awaited. Prosody checks the methods of
+    each object that a callable makes. See :class:`prosody.Batch` for the
+    methods.
+
+    Args:
+        factory: A class, or a sync or async callable that returns an object.
+        max_wait: How long an attempt waits for other keys to join its group
+            flush. The object then needs ``merge``.
+        max_size: The largest size of an object, in the unit of its
+            ``__len__``. An object that reaches it ends its key run.
+        max_messages: The most messages in one object. An object that
+            reaches it ends its key run.
+
+    Raises:
+        TypeError: If ``factory`` is not callable, or an option value has the
+            wrong type.
+
+    Prosody checks the options when the client subscribes.
+    """
+    ...
 
 def flush_telemetry() -> None:
     """Exports buffered telemetry without shutting down the pipeline."""
@@ -71,12 +134,14 @@ class _ProsodyClientApi:
             send_timeout: Optional[Duration] = None,
             group_id: Optional[str] = None,
             kafka_rack: Optional[str] = None,
+            kafka_connections_max_idle: Optional[Duration] = None,
             idempotence_cache_size: Optional[int] = None,
             idempotence_version: Optional[str] = None,
             idempotence_ttl: Optional[Duration] = None,
             subscribed_topics: Optional[StringOrList] = None,
             allowed_events: Optional[StringOrList] = None,
             max_concurrency: Optional[int] = None,
+            max_run_length: Optional[int] = None,
             max_uncommitted: Optional[int] = None,
             stall_threshold: Optional[Duration] = None,
             shutdown_timeout: Optional[Duration] = None,
@@ -119,6 +184,7 @@ class _ProsodyClientApi:
             defer_store_cache_size: Optional[int] = None,
             # Kafka message loader configuration
             loader_cache_size: Optional[int] = None,
+            loader_cassandra_ttl: Optional[Duration] = None,
             loader_seek_timeout: Optional[Duration] = None,
             loader_discard_threshold: Optional[int] = None,
             # Timeout configuration
@@ -202,15 +268,21 @@ class _ProsodyClientApi:
         """
         ...
 
-    async def subscribe(self, handler: EventHandler[P, R]) -> None:
+    async def subscribe(
+        self, handler: EventHandler[P, R], *batches: BatchDefinition[Any]
+    ) -> None:
         """
         Subscribe to messages using the provided handler.
 
         Args:
             handler (EventHandler): An instance implementing the EventHandler interface.
+            *batches: The batch definitions that the handler uses, from
+                :func:`prosody.batch`. A subscription holds at most eight.
 
         Raises:
-            TypeError: If the handler does not implement all event methods.
+            TypeError: If the handler does not implement all event methods,
+                or a batch does not come from :func:`prosody.batch`.
+            ValueError: If Prosody refuses the options of a batch.
             RuntimeError: If the consumer is not configured or is already
                 subscribed.
 
@@ -288,12 +360,16 @@ class AdminClient:
         self,
         *,
         bootstrap_servers: Optional[StringOrList] = None,
+        kafka_connections_max_idle: Optional[Duration] = None,
     ) -> None:
         """
         Initialize a new AdminClient.
 
         Args:
             bootstrap_servers: Kafka servers for initial connection.
+            kafka_connections_max_idle: Close a broker connection after this
+                long without traffic. Env: ``PROSODY_KAFKA_CONNECTIONS_MAX_IDLE``.
+                Defaults to no idle close.
 
         Raises:
             RuntimeError: If the client fails to initialize.

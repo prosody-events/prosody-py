@@ -5,7 +5,7 @@
 //! objects and handling duration conversions.
 
 use crate::admin::AdminClient;
-use crate::util::{decode_duration, option, string_or_vec};
+use crate::util::{connections_max_idle, decode_duration, option, string_or_vec};
 use prosody::admin::{
     AdminConfiguration, AdminConfigurationBuilder, ProsodyAdminClient, TopicConfiguration,
     TopicConfigurationBuilder,
@@ -74,6 +74,10 @@ fn build_admin_config(config: &Bound<PyDict>) -> PyResult<AdminConfiguration> {
 
     if let Some(bootstrap) = option(config, "bootstrap_servers")? {
         builder.bootstrap_servers(string_or_vec(&bootstrap)?);
+    }
+
+    if let Some(idle) = connections_max_idle(config)? {
+        builder.connections_max_idle(idle);
     }
 
     builder

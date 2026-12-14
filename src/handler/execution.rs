@@ -91,6 +91,7 @@ where
             env: execution_context.env.clone(),
             demand: execution_context.demand,
             state_handles: Mutex::new(HashMap::new()),
+            batches: execution_context.batches.clone(),
         };
         let message = message.to_python(py, execution_context.record_class)?;
 
@@ -147,6 +148,7 @@ where
             env: timer_context.env.clone(),
             demand: timer_context.demand,
             state_handles: Mutex::new(HashMap::new()),
+            batches: timer_context.batches.clone(),
         };
 
         let timer = timer_context.timer_class.call1(

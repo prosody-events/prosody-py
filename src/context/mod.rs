@@ -5,8 +5,10 @@
 //! information for Kafka messages. The `state` module binds keyed-state
 //! collections for the context.
 
-use crate::state::StateEnv;
+use crate::batch::Batches;
+use crate::state::{StateEnv, run, state_error};
 use chrono::{DateTime, Utc};
+use opentelemetry::trace::FutureExt;
 use parking_lot::Mutex;
 use prosody::consumer::DemandType;
 use prosody::consumer::event_context::BoxEventContext;
@@ -16,6 +18,7 @@ use pyo3::gc::{PyTraverseError, PyVisit};
 use pyo3::types::{PyAnyMethods, PyTypeMethods};
 use pyo3::{Bound, Py, PyAny, PyResult, Python, pyclass, pymethods};
 use pyo3_async_runtimes::tokio::future_into_py;
+use pythonize::depythonize;
 use serde_json::Value;
 use state::StateDefinitionKind;
 use std::collections::HashMap;
@@ -37,6 +40,8 @@ pub struct Context {
     /// Typed-wrapper cache keyed by descriptor type and collection name. It
     /// drains when Prosody drops the context at the end of the event.
     pub(crate) state_handles: Mutex<HashMap<(StateDefinitionKind, String), Py<PyAny>>>,
+    /// The batches of the handler's subscription.
+    pub(crate) batches: Batches,
 }
 
 #[pymethods]
@@ -277,6 +282,81 @@ impl Context {
     /// error is raised by the internal vend.
     fn state(&self, py: Python, definition: &Bound<PyAny>) -> PyResult<Py<PyAny>> {
         state::bind(self, py, definition)
+    }
+
+    /// Returns the `async with` scope of a batch object. `prosody.batches`
+    /// documents the scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a `PyErr` if the scope class fails.
+    fn batch(slf: &Bound<Self>, definition: &Bound<PyAny>) -> PyResult<Py<PyAny>> {
+        slf.borrow().batches.scope(slf.as_any(), definition)
+    }
+
+    /// Leases the attempt's object of `definition` for one scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BatchError` for an unregistered definition or a refused
+    /// access, and the factory's exception for a failed make.
+    #[pyo3(name = "_lease")]
+    fn lease<'p>(
+        &self,
+        py: Python<'p>,
+        definition: &Bound<'p, PyAny>,
+    ) -> PyResult<Bound<'p, PyAny>> {
+        let handle = self.batches.handle(definition)?;
+        let otel = self.env.op_context(py)?;
+        let (context, batches) = (self.inner.clone(), self.batches.clone());
+        future_into_py(py, async move {
+            let lease = context.batch(&handle).with_context(otel).await;
+            Python::attach(|py| batches.lease(py, lease))
+        })
+    }
+
+    /// Holds a record for `topic` and `key` until the next commit or the end
+    /// of the attempt. A failed attempt sends nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a state error that Prosody raises, and the conversion error of
+    /// a payload with no JSON form.
+    fn send(&self, py: Python, topic: &str, key: &str, payload: &Bound<PyAny>) -> PyResult<()> {
+        let payload = depythonize::<Value>(payload)?;
+        self.inner
+            .send(topic.into(), key, payload)
+            .map_err(|error| state_error(py, &self.env, &error))
+    }
+
+    /// Holds an excise record for `topic` and `key`, as `send` holds a
+    /// record.
+    ///
+    /// # Errors
+    ///
+    /// Returns a state error that Prosody raises.
+    fn excise(&self, py: Python, topic: &str, key: &str) -> PyResult<()> {
+        self.inner
+            .excise(topic.into(), key)
+            .map_err(|error| state_error(py, &self.env, &error))
+    }
+
+    /// Flushes the held work and the batch objects so far, and saves the
+    /// attempt.
+    ///
+    /// # Errors
+    ///
+    /// Returns `BatchError` inside the `async with` block of a batch, and a
+    /// state error that Prosody raises.
+    fn commit<'p>(&self, py: Python<'p>) -> PyResult<Bound<'p, PyAny>> {
+        self.batches.refuse_commit(py)?;
+        let context = self.inner.clone();
+        run(
+            py,
+            &self.env,
+            async move { context.commit().await },
+            |_, _, ()| Ok(()),
+        )
     }
 
     /// Traverses Python objects contained in this Context for garbage

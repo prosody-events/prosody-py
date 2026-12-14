@@ -41,8 +41,10 @@ mod execution;
 pub use execution::WrappedPythonError;
 use execution::{cancel_task, execute, execute_timer, log_exception};
 
+use crate::batch::{BatchDefinition, Batches, Bridge};
 use crate::context::Context;
 use crate::state::StateEnv;
+use prosody::batch::erased::ErasedHandle;
 
 const HANDLER_METHODS: [&str; 3] = ["on_message", "on_excise", "on_timer"];
 
@@ -69,6 +71,7 @@ struct MessageExecutionContext<'a> {
     method: &'a Py<PyAny>,
     locals: &'a TaskLocals,
     env: &'a StateEnv,
+    batches: &'a Batches,
     demand: DemandType,
 }
 
@@ -80,6 +83,7 @@ struct TimerExecutionContext<'a> {
     timer_method: &'a Py<PyAny>,
     locals: &'a TaskLocals,
     env: &'a StateEnv,
+    batches: &'a Batches,
     demand: DemandType,
 }
 
@@ -89,7 +93,7 @@ struct TimerExecutionContext<'a> {
 /// handling Kafka messages and implements the `FallibleHandler` trait for use
 /// with Prosody's Kafka consumer.
 #[derive(Clone, Debug)]
-pub struct PythonHandler(Arc<PythonHandlerImpl>);
+pub struct PythonHandler(Arc<PythonHandlerImpl>, Batches);
 
 /// Implementation details for Python message handlers
 #[derive(Debug)]
@@ -105,6 +109,7 @@ pub struct PythonHandlerImpl {
     locals: TaskLocals,
     propagator: Arc<TextMapCompositePropagator>,
     env: StateEnv,
+    bridge: Arc<Bridge>,
 }
 
 impl PythonHandler {
@@ -165,20 +170,43 @@ impl PythonHandler {
         // Resolve the Python environment once for every context
         let propagator = Arc::new(new_propagator());
         let env = StateEnv::resolve(py, Arc::clone(&propagator))?;
+        let bridge = Arc::new(Bridge::resolve(py, locals.clone())?);
+        let batches = Batches::new(Arc::clone(&bridge), Vec::new(), Vec::new());
 
-        Ok(Self(Arc::new(PythonHandlerImpl {
-            handle_method: handle_method.unbind(),
-            excise_method: excise_method.unbind(),
-            timer_method: timer_method.unbind(),
-            message_class: message_class.unbind(),
-            excise_class: excise_class.unbind(),
-            timer_class: timer_class.unbind(),
-            event_class: event_class.unbind(),
-            event_set_method: event_set_method.unbind(),
-            locals,
-            propagator,
-            env,
-        })))
+        Ok(Self(
+            Arc::new(PythonHandlerImpl {
+                handle_method: handle_method.unbind(),
+                excise_method: excise_method.unbind(),
+                timer_method: timer_method.unbind(),
+                message_class: message_class.unbind(),
+                excise_class: excise_class.unbind(),
+                timer_class: timer_class.unbind(),
+                event_class: event_class.unbind(),
+                event_set_method: event_set_method.unbind(),
+                locals,
+                propagator,
+                env,
+                bridge,
+            }),
+            batches,
+        ))
+    }
+
+    /// The bridge that the batch factories of this handler use.
+    pub fn bridge(&self) -> &Arc<Bridge> {
+        &self.0.bridge
+    }
+
+    /// This handler with the batches of its subscription: `definitions` in
+    /// order with their core `handles`.
+    #[must_use]
+    pub fn with_batches(
+        self,
+        definitions: Vec<Py<BatchDefinition>>,
+        handles: Vec<ErasedHandle>,
+    ) -> Self {
+        let bridge = Arc::clone(&self.0.bridge);
+        Self(self.0, Batches::new(bridge, definitions, handles))
     }
 
     /// Gets the Python message handler method
@@ -236,6 +264,7 @@ impl PythonHandler {
             method,
             locals: &self.0.locals,
             env: &self.0.env,
+            batches: &self.1,
             demand,
         };
         let (shutdown_event, complete_future) =
@@ -363,6 +392,7 @@ impl FallibleHandler for PythonHandler {
             timer_method: &self.0.timer_method,
             locals: &self.0.locals,
             env: &self.0.env,
+            batches: &self.1,
             demand: demand_type,
         };
         let (shutdown_event, complete_future) =

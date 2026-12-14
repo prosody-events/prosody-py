@@ -1,8 +1,10 @@
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import List, overload
 
 from prosody.demand import Demand
-from prosody.message import Message
+from prosody.message import JSONInput, Message
+from prosody.prosody import BatchDefinition, BatchLease
 from prosody.state import (
     DequeDefinition,
     DequeState,
@@ -21,6 +23,7 @@ from typing_extensions import TypeVar
 T = TypeVar("T")
 V = TypeVar("V")
 P = TypeVar("P")
+B = TypeVar("B")
 
 
 class Context:
@@ -107,6 +110,61 @@ class Context:
 
         Returns:
             A coroutine that completes when cancellation is signaled.
+        """
+        ...
+
+    def batch(self, definition: BatchDefinition[B]) -> AbstractAsyncContextManager[B]:
+        """Use the attempt's object of a batch in one ``async with`` block.
+
+        ``async with context.batch(ROWS) as rows`` gives the object of the
+        current attempt. The first block in an attempt makes the object.
+        Later blocks, and the later calls of a key run, get the same object
+        until a ``commit()``. Prosody flushes the object once at the end of
+        the attempt.
+
+        Add work to the object only inside the block. Prosody does not flush
+        work that you add after the block. A commit and the end of the attempt
+        wait for the block to end.
+
+        Raises:
+            BatchError: If the subscription did not register the batch, if
+                the block of the same batch is already open in this task, or
+                if Prosody refuses the access.
+            Exception: The exception of the factory, if it fails.
+        """
+        ...
+
+    async def _lease(self, definition: BatchDefinition[B]) -> BatchLease[B]: ...
+
+    def send(self, topic: str, key: str, payload: JSONInput) -> None:
+        """Hold a message for ``topic`` and ``key`` until the attempt succeeds.
+
+        Prosody sends the held messages at the next ``commit()`` or at the end
+        of the attempt. A failed attempt sends nothing. Use the client's
+        ``send`` to send at once.
+
+        Raises:
+            TransientStateError: If the handler call has already returned.
+        """
+        ...
+
+    def excise(self, topic: str, key: str) -> None:
+        """Hold an excise record for ``topic`` and ``key``, as ``send`` holds a message."""
+        ...
+
+    async def commit(self) -> None:
+        """Save the attempt so far: a checkpoint.
+
+        The commit flushes the batch objects and sends the held messages so
+        far. It then saves the keyed state and the source offsets. The next
+        ``context.batch`` block gets a new object. A later failure of the
+        attempt does not undo the committed work.
+
+        Raises:
+            BatchError: If it runs inside the ``async with`` block of a
+                batch. Call it after the block.
+            PermanentStateError: If Prosody refuses the commit permanently.
+            TransientStateError: If a retry can fix the failure.
         """
         ...
 

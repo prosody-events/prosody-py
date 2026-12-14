@@ -11,6 +11,7 @@ from prosody import (
     Context,
     Direction,
     EventHandler,
+    ExciseMessage,
     MapDefinition,
     Message,
     MessageDequeDefinition,
@@ -19,6 +20,7 @@ from prosody import (
     Timer,
     map,
     message_deque,
+    batch,
     set,
 )
 
@@ -33,6 +35,16 @@ class MissingExcise(EventHandler):
 
     async def on_timer(self, context: Context, timer: Timer) -> None:
         pass
+
+
+class Complete(MissingExcise):
+    async def on_excise(self, context: Context, message: ExciseMessage) -> None:
+        pass
+
+
+class NoFlush:
+    def __len__(self) -> int:
+        return 0
 
 
 TOTALS: MapDefinition[int] = map("negative-totals")
@@ -60,6 +72,11 @@ async def expected_errors(
     await tags.add(1)  # type: ignore[arg-type]
 
     await ProsodyClient.create(unknown_option=True)  # type: ignore[call-arg]
+
+    batch(NoFlush)  # type: ignore[arg-type]
+    batch(NoFlush, max_count=1)  # type: ignore[call-overload]
+    await context.send("events", "key", {})  # type: ignore[func-returns-value, misc]
+    await client.subscribe(Complete(), object())  # type: ignore[arg-type]
 
     TOTALS.name = "renamed"  # type: ignore[misc]
     MissingExcise()  # type: ignore[abstract]

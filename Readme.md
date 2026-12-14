@@ -9,6 +9,7 @@ strategies, and integrated OpenTelemetry support for distributed tracing.
 - **Kafka Consumer**: Per-key ordering with cross-key concurrency, offset management, consumer groups
 - **Kafka Producer**: Idempotent delivery with configurable retries
 - **Timer System**: Persistent scheduled execution backed by Cassandra or in-memory store
+- **Batch Objects**: Collect the writes of many events to another system and flush them once, with held sends and checkpoints
 - **Quality of Service**: Fair scheduling limits concurrency and prevents failures from starving fresh traffic. Pipeline mode adds deferred retry and monopolization detection
 - **Distributed Tracing**: OpenTelemetry integration for tracing message flow across services
 - **Backpressure**: Stops reading a partition when handlers fall behind, and bounds fetched and decoded records
@@ -170,7 +171,7 @@ with a transient error, routing them through defer.
 client = await ProsodyClient.create(
     group_id="my-consumer-group",
     subscribed_topics="my-topic",
-    monopolization_enabled=True,     # Enable detection (default: True)
+    monopolization_enabled=True,     # Enable detection (default: False)
     monopolization_threshold=0.9,    # Reject keys using >90% of window
     monopolization_window=300.0,     # 5-minute window
 )
@@ -409,7 +410,8 @@ This prevents endless loops where a service consumes its own produced messages.
 
 ## Message Deduplication
 
-Prosody uses the JSON payload's `id` field to detect duplicate messages. For a consumer group and idempotence version,
+Prosody uses the JSON payload's `id` field to detect duplicate messages. When the payload has no `id`, Prosody gives
+each send its own identity. For a consumer group and idempotence version,
 messages with the same ID, key, topic, and partition share a deduplication record. Other messages can arrive between duplicates.
 Prosody skips a duplicate while its record remains in the cache or persistent store. Deduplication is best-effort;
 handlers must remain idempotent.
@@ -757,6 +759,76 @@ The default cache window is five seconds. Set `read_cache=timedelta(...)` to sel
 
 To stop publication, deploy the definition with `published=False`. Keep the definition registered during that deployment. Keep the subsystem configured during that deployment.
 
+## Batch Objects
+
+A handler can collect its writes to another system in a batch object, such as bulk index lines, rows, or an open database transaction. Prosody makes one object for each key and attempt. The calls of a key run share the object. Prosody flushes it once at the end of the attempt, before it commits the source. A failed attempt calls `abort` and does not flush.
+
+Write a class with an `async def flush(self)`. A retry can flush the same work again, so make the flush idempotent. Define the batch with `prosody.batch`, register it with `subscribe`, and use it in an `async with` block:
+
+```python
+from datetime import timedelta
+
+from prosody import Context, EventHandler, ExciseMessage, Message, Timer, batch
+
+
+class OrderRows:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    async def flush(self) -> None:
+        await database.upsert("orders", self.rows)  # Idempotent: keyed by order id
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def merge(self, other: "OrderRows") -> None:
+        self.rows.extend(other.rows)
+
+
+ROWS = batch(OrderRows, max_size=500, max_wait=timedelta(milliseconds=50))
+
+
+class OrderHandler(EventHandler):
+    async def on_message(self, context: Context, message: Message) -> None:
+        async with context.batch(ROWS) as rows:
+            rows.rows.append(message.payload)
+
+    async def on_excise(self, context: Context, message: ExciseMessage) -> None:
+        pass
+
+    async def on_timer(self, context: Context, timer: Timer) -> None:
+        pass
+
+
+await client.subscribe(OrderHandler(), ROWS)
+```
+
+Add work to the object only inside the block. A `commit()` and the end of the attempt wait for the block to end. A `commit()` inside the block, or a second block of the same batch inside the first, raises `BatchError` at once.
+
+The factory can be a class or a sync or async callable, such as `batch(LedgerTx.open)`. A callable can do I/O, such as opening a transaction. Prosody names the batch after the factory's `__qualname__` in errors, logs, and spans.
+
+The options are:
+
+- `max_size`: The largest size of an object, in the unit of its `__len__`. An object that reaches it ends its key run. The object needs `__len__`.
+- `max_messages`: The most messages in one object. An object that reaches it ends its key run.
+- `max_wait`: How long an attempt waits for the attempts of other keys to join a group flush. Prosody makes a group object from the factory, merges each member into it, and flushes it once. The object needs `merge`, which changes only the receiver, as `list.extend` does.
+
+Optional methods add more steps. `pre_flush` makes the work ready, and `flush` then runs only after every other step of the attempt succeeds. `post_flush` runs after Prosody commits the source. `abort` releases the work of a failed attempt. Prosody cancels the task of a `flush` or `pre_flush` when the time for the flush ends. An exception in a method fails the attempt by its category, as an exception in a handler does.
+
+### Held sends and checkpoints
+
+`context.send` and `context.excise` hold a record until the attempt succeeds, so a failed attempt sends nothing. They return at once, so do not await them. `await context.commit()` is a checkpoint: it flushes the held records and the batch objects so far, and saves the attempt. A later failure does not undo the committed work. The next block gets a new batch object. Sends through the client itself still go out at once.
+
+```python
+async def on_message(self, context: Context, message: Message) -> None:
+    async with context.batch(ROWS) as rows:
+        rows.rows.append(message.payload)
+    context.send("order-audit", message.key, {"id": message.payload["id"], "status": "stored"})
+    await context.commit()  # After the block, never inside it
+```
+
+Await all work that uses the context before the handler returns. A batch, a held send, or a keyed-state handle fails after its handler call returns.
+
 ## OpenTelemetry Tracing
 
 Prosody supports OpenTelemetry tracing, allowing you to monitor and analyze the performance of your Kafka-based
@@ -1067,6 +1139,7 @@ await admin.delete_topic("test-topic")
 The `AdminClient` constructor accepts:
 
 - `bootstrap_servers` (str | list[str]): Kafka bootstrap servers (required)
+- `kafka_connections_max_idle` (timedelta | float): Close a broker connection after this long without traffic (optional). See [Idle broker connections](CONFIGURATION.md#idle-broker-connections)
 
 Or via environment variable:
 
@@ -1112,7 +1185,7 @@ Await client operations unless an entry returns a property or an async iterator.
 - `state(subsystem: str, definition: MapDefinition[V]) -> PublishedMap[V]`: Open a read-only published map.
 - `state(subsystem: str, definition: SetDefinition) -> PublishedSet`: Open a read-only published set.
 - `state(subsystem: str, definition: DequeDefinition[T]) -> PublishedDeque[T]`: Open a read-only published deque.
-- `subscribe(handler: EventHandler[P, R]) -> None`: Start event processing with the specified handler.
+- `subscribe(handler: EventHandler[P, R], *batches: BatchDefinition) -> None`: Start event processing with the specified handler. Register the batch definitions that the handler uses. See [Batch Objects](#batch-objects).
 - `unsubscribe() -> None`: Stop the consumer. You can subscribe again later.
 - `shutdown() -> None`: Stop all client services. Concurrent and repeated calls await the same operation.
 - `async with await ProsodyClient.create(**config) as client`: Call `shutdown()` when the block exits.
@@ -1188,6 +1261,17 @@ Represents the current event context:
 - `on_cancel() -> None`: Completes when cancellation occurs
 - `demand: Demand`: Why this attempt runs. See [Retries](#retries).
 - `state(definition) -> ValueState[T] | MapState[V] | SetState | DequeState[T]`: Bind a registered collection for the current attempt. Message definitions return handles that contain `Message[P]`. An unregistered or mismatched definition raises `PermanentStateError`. See [Keyed State](#keyed-state).
+- `batch(definition: BatchDefinition[B])`: An `async with` block that gives the attempt's batch object. See [Batch Objects](#batch-objects).
+- `send(topic: str, key: str, payload: JSONInput) -> None`: Hold a message until the attempt succeeds. Do not await it.
+- `excise(topic: str, key: str) -> None`: Hold an excise record until the attempt succeeds. Do not await it.
+- `commit() -> None`: Flush the held work and the batch objects so far, and save the attempt.
+
+### Batches
+
+- `batch(factory, *, max_wait=None, max_size=None, max_messages=None) -> BatchDefinition[B]`: Define a batch from a class or a sync or async factory.
+- `Batch`: The protocol of a batch object. `flush` is required. `pre_flush`, `post_flush`, `abort`, and `__len__` are optional.
+- `Mergeable`: The protocol of a batch object with `merge`, which a definition with `max_wait` needs.
+- `BatchError`: A transient error for a batch access that Prosody refused.
 
 ### Timer
 

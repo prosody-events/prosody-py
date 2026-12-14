@@ -129,7 +129,7 @@ impl StateEnv {
 
     /// Reads the active Python OpenTelemetry carrier into an activatable
     /// context (GIL held).
-    fn op_context(&self, py: Python) -> PyResult<OtelContext> {
+    pub(crate) fn op_context(&self, py: Python) -> PyResult<OtelContext> {
         let inner = &self.0;
         let context = inner.get_current.bind(py).call0()?;
         let data = PyDict::new(py);

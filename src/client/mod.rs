@@ -3,7 +3,7 @@
 use prosody::high_level::HighLevelClientError;
 use prosody::high_level::erased::{ErasedConsumerState, ErasedReaderBuildError};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyTuple};
 use pyo3::{Bound, Py, PyAny, PyResult, PyTraverseError, PyVisit, Python, pyclass, pymethods};
 use pyo3_async_runtimes::tokio::future_into_py;
 use pythonize::depythonize;
@@ -13,6 +13,7 @@ use std::process;
 use std::sync::Arc;
 use tracing::{Instrument, info_span};
 
+use crate::batch::definitions;
 use crate::client::config::prepare_config;
 use crate::handler::PythonHandler;
 use crate::published::{PublishedDeque, PublishedMap, PublishedSet, PublishedValue};
@@ -239,30 +240,39 @@ impl ProsodyClient {
         })
     }
 
-    /// Subscribes to messages using the provided handler.
+    /// Subscribes to messages using the provided handler and registers the
+    /// batch definitions that the handler uses.
     ///
     /// # Arguments
     ///
     /// * `handler` - An instance implementing the `EventHandler` interface.
+    /// * `batches` - Definitions from `prosody.batch`.
     ///
     /// # Errors
     ///
-    /// Returns a `PyRuntimeError` if the consumer is not configured or is
-    /// already subscribed.
+    /// Returns a `TypeError` for a batch that `prosody.batch` did not make, a
+    /// `ValueError` for batch options that Prosody refuses, and a
+    /// `PyRuntimeError` if the consumer is not configured or is already
+    /// subscribed.
+    #[pyo3(signature = (handler, *batches))]
     fn subscribe<'p>(
         &self,
         py: Python<'p>,
         handler: &Bound<'p, PyAny>,
+        batches: &Bound<'p, PyTuple>,
     ) -> PyResult<Bound<'p, PyAny>> {
         check_fork(self.pid, "ProsodyClient")?;
         let handler = PythonHandler::new(handler)?;
+        let (erased, registered) = definitions(batches, handler.bridge())?;
         let retained = handler.clone();
         let current = Arc::clone(&self.handler);
         let client = self.client.clone();
 
         future_into_py(py, async move {
             client
-                .subscribe(handler)
+                .subscribe_with(erased, move |handles| {
+                    handler.with_batches(registered, handles)
+                })
                 .await
                 .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
             *current.lock() = Some(retained);

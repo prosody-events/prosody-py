@@ -13,6 +13,7 @@
 #![recursion_limit = "256"]
 
 use crate::admin::AdminClient;
+use crate::batch::{BatchDefinition, BatchLease, define};
 use crate::client::ProsodyClient;
 use crate::context::Context;
 use crate::logging::PythonLoggingLayer;
@@ -34,6 +35,7 @@ use rustfs_mimalloc::MiMalloc;
 use tokio::runtime::Builder as TokioBuilder;
 
 mod admin;
+mod batch;
 mod client;
 mod context;
 mod handler;
@@ -96,6 +98,9 @@ fn prosody(py: Python, prosody_module: &Bound<PyModule>) -> PyResult<()> {
         .set_item("prosody.context", context_module)?;
 
     prosody_module.add_class::<AdminClient>()?;
+    prosody_module.add_class::<BatchDefinition>()?;
+    prosody_module.add_class::<BatchLease>()?;
+    prosody_module.add_function(wrap_pyfunction!(define, prosody_module)?)?;
     // Internal erased keyed-state handles (the typed Python surface wraps
     // these); registered on the main module rather than a `prosody.state`
     // submodule to leave that name free for the typed layer.

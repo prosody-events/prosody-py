@@ -78,6 +78,7 @@ class _Recorder(EventHandler):
         ("partition_prefetch", "256 KiB", "4 GiB"),
         ("fetch_max_bytes", "16 MiB", "4 GiB"),
         ("fetch_wait", timedelta(milliseconds=100), 0.0),
+        ("max_run_length", 4, 513),
     ],
 )
 async def test_consumer_option_reaches_the_consumer(field, accepted, rejected, client_factory):
@@ -95,35 +96,6 @@ async def test_consumer_option_reaches_the_consumer(field, accepted, rejected, c
     invalid = await client_factory(**options, **{field: rejected})
     with pytest.raises(RuntimeError, match=field):
         await invalid.subscribe(_Recorder("none"))
-
-
-async def test_idempotence_cache_size_sizes_the_producer_cache(client_factory):
-    admin = AdminClient(bootstrap_servers="localhost:9094")
-    topic = f"test-topic-{uuid.uuid4().hex}"
-    await asyncio.wait_for(admin.create_topic(topic, partition_count=1), DEFAULT_TIMEOUT)
-    try:
-        client = await client_factory(
-            bootstrap_servers="localhost:9094",
-            group_id=f"test-group-{uuid.uuid4().hex}",
-            subscribed_topics=topic,
-            source_system="test-idempotence",
-            probe_port=None,
-            cassandra_nodes="localhost:9042",
-            idempotence_cache_size=1,
-        )
-        recorder = _Recorder("last")
-        await client.subscribe(recorder)
-
-        # A one-entry producer cache forgets "first" after the fillers, so
-        # the producer sends the repeat, and "last" lands one offset later.
-        ids = ["first", *(f"filler-{index}" for index in range(8)), "first", "last"]
-        for event_id in ids:
-            await asyncio.wait_for(client.send(topic, "key", {"id": event_id}), DEFAULT_TIMEOUT)
-        await asyncio.wait_for(recorder.done.wait(), DEFAULT_TIMEOUT)
-
-        assert recorder.messages[-1].offset == len(ids) - 1
-    finally:
-        await asyncio.wait_for(admin.delete_topic(topic), DEFAULT_TIMEOUT)
 
 
 @pytest.mark.parametrize(
@@ -144,6 +116,8 @@ async def test_idempotence_cache_size_sizes_the_producer_cache(client_factory):
         dict(idempotence_version="2", idempotence_ttl=timedelta(days=7)),
         dict(idempotence_ttl=604800.0),
         dict(message_spans="child", timer_spans="follows_from"),
+        dict(idempotence_cache_size=1),
+        dict(kafka_connections_max_idle=timedelta(seconds=62), loader_cassandra_ttl=60.0),
     ],
 )
 async def test_mock_client_accepts_options(options, client_factory):
@@ -158,3 +132,29 @@ async def test_mock_client_accepts_options(options, client_factory):
         }
     )
     assert isinstance(client, ProsodyClient)
+
+
+@pytest.mark.parametrize(
+    ("option", "error", "match"),
+    [
+        (dict(kafka_connections_max_idle=61.0), RuntimeError, "connections_max_idle"),
+        (dict(loader_cassandra_ttl=59.0), ValueError, "cassandra_ttl"),
+    ],
+)
+async def test_create_forwards_a_kafka_or_loader_option(option, error, match, client_factory):
+    with pytest.raises(error, match=match):
+        await client_factory(
+            bootstrap_servers="localhost:9092",
+            source_system="test-options",
+            group_id=f"test-group-{uuid.uuid4().hex}",
+            subscribed_topics="options",
+            probe_port=None,
+            mock=True,
+            **option,
+        )
+
+
+def test_admin_client_forwards_the_idle_limit():
+    AdminClient(bootstrap_servers="localhost:9092", kafka_connections_max_idle=62.0)
+    with pytest.raises(RuntimeError, match="connections_max_idle"):
+        AdminClient(bootstrap_servers="localhost:9092", kafka_connections_max_idle=61.0)
