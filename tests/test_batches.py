@@ -100,7 +100,7 @@ class Script(EventHandler):
         pass
 
 
-async def mock_client(client_factory, *topics):
+async def mock_client(client_factory, *topics, **options):
     return await client_factory(
         bootstrap_servers="localhost:9092",
         group_id=f"test-group-{uuid.uuid4().hex}",
@@ -108,6 +108,7 @@ async def mock_client(client_factory, *topics):
         subscribed_topics=list(topics),
         probe_port=None,
         mock=True,
+        **options,
     )
 
 
@@ -208,6 +209,42 @@ async def test_held_sends_follow_the_attempt(client_factory):
     assert {1, 3} <= {number for rows in flushed for number in rows}, log
     assert any(2 in rows for step, rows in log if step == "abort"), log
     assert [rows for step, rows in log if step == "post_flush"] == flushed, log
+
+
+async def test_flush_cancel_cancels_the_task_and_the_attempt_retries(client_factory):
+    """The end of the flush time cancels the task of the flush. The attempt
+    then fails as transient, and its retry flushes the work again."""
+    source, output = topics()
+    log: list = []
+    flushed = tsasync.Event()
+
+    class Stuck:
+        def __init__(self) -> None:
+            self.rows: list = []
+
+        async def flush(self) -> None:
+            if log:
+                log.append(("flush", tuple(self.rows)))
+                flushed.set()
+                return
+            try:
+                await asyncio.get_running_loop().create_future()
+            except asyncio.CancelledError:
+                log.append(("cancelled", tuple(self.rows)))
+                raise
+
+    STUCK = batch(Stuck)
+
+    async def script(context: Context, message: Message) -> None:
+        async with context.batch(STUCK) as rows:
+            rows.rows.append(message.payload["n"])
+
+    client = await mock_client(client_factory, source, output, timeout=1.0)
+    await client.subscribe(Script(output, script), STUCK)
+    await asyncio.wait_for(client.send(source, "key", {"n": 1}), DEFAULT_TIMEOUT)
+    await asyncio.wait_for(flushed.wait(), DEFAULT_TIMEOUT)
+
+    assert log == [("cancelled", (1,)), ("flush", (1,))]
 
 
 async def test_scope_releases_its_lease_and_refuses_reentry(client_factory):
