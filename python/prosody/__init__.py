@@ -134,7 +134,7 @@ class ProsodyClient:
             defer_failure_window: Sliding window duration for failure rate tracking.
             loader_cache_size: Maximum messages retained by the shared Kafka loader. Env: PROSODY_LOADER_CACHE_SIZE. Defaults to 1024.
             loader_cassandra_ttl: How long the Cassandra cache of the message loader keeps a message, from 1 minute to 20 years. Env: PROSODY_LOADER_CASSANDRA_TTL. Defaults to 7 days.
-            defer_store_cache_size: Maximum deferred store cache entries (default: 8192). Env: PROSODY_DEFER_STORE_CACHE_SIZE.
+            defer_store_cache_size: Capacity of each of the two defer caches of a consumer, one for deferred messages and one for deferred timers. All partitions of the consumer share them. Env: PROSODY_DEFER_STORE_CACHE_SIZE. Defaults to 8192.
             loader_seek_timeout: Timeout for Kafka loader seek operations. Env: PROSODY_LOADER_SEEK_TIMEOUT. Defaults to 30 seconds.
             loader_discard_threshold: Sequential-read distance before the loader seeks. Env: PROSODY_LOADER_DISCARD_THRESHOLD. Defaults to 100.
             timeout: Fixed timeout duration for handler execution. It must be below ``stall_threshold``. Defaults to 80% of stall threshold.
