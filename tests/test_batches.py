@@ -24,6 +24,7 @@ from prosody import (
     PermanentError,
     Timer,
     batch,
+    value,
 )
 
 from support import DEFAULT_TIMEOUT
@@ -284,6 +285,7 @@ async def test_scope_releases_its_lease_and_refuses_reentry(client_factory):
     # A function factory names no methods up front, so Prosody checks each
     # object that it makes.
     INCOMPLETE = batch(incomplete)
+    TOTAL = value("batch-total")
     outcomes: dict[str, str] = {}
 
     async def failing_block(context: Context) -> None:
@@ -302,6 +304,7 @@ async def test_scope_releases_its_lease_and_refuses_reentry(client_factory):
         async with scope as rows:
             rows.rows.append(message.payload["n"])
             outcomes["commit inside"] = await refusal(context.commit)
+            outcomes["state commit inside"] = await refusal(context.state(TOTAL).commit)
             outcomes["nested"] = await refusal(lambda: nested_with(context, ROWS))
             # A task that starts inside the block can use the batch after it.
             later = asyncio.ensure_future(after(context, ended))
@@ -309,13 +312,14 @@ async def test_scope_releases_its_lease_and_refuses_reentry(client_factory):
         outcomes["task from the block"] = await later
         outcomes["failing block"] = await refusal(lambda: failing_block(context))
         outcomes["commit after"] = await refusal(context.commit)
+        outcomes["state commit after"] = await refusal(context.state(TOTAL).commit)
         outcomes["async factory"] = await refusal(lambda: nested_with(context, OPENED))
         outcomes["unregistered"] = await refusal(lambda: nested_with(context, UNREGISTERED))
         outcomes["factory error"] = await refusal(lambda: nested_with(context, BROKEN))
         outcomes["missing method"] = await refusal(lambda: nested_with(context, INCOMPLETE))
         handler.done.set()
 
-    client = await mock_client(client_factory, source, output)
+    client = await mock_client(client_factory, source, output, state_collections=[TOTAL])
     handler = Script(output, script)
     await client.subscribe(handler, ROWS, OPENED, BROKEN, INCOMPLETE)
     await asyncio.wait_for(client.send(source, "key", {"n": 1}), DEFAULT_TIMEOUT)
@@ -323,10 +327,12 @@ async def test_scope_releases_its_lease_and_refuses_reentry(client_factory):
 
     assert outcomes == {
         "commit inside": "BatchError",
+        "state commit inside": "BatchError",
         "nested": "BatchError",
         "task from the block": "none",
         "failing block": "LookupError",
         "commit after": "none",
+        "state commit after": "none",
         "async factory": "none",
         "unregistered": "BatchError",
         "factory error": "LookupError",

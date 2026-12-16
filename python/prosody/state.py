@@ -7,7 +7,8 @@ draining, error-category classification (raising ``PermanentStateError`` /
 scan flattening. These wrappers therefore only:
 
 * restore the caller's **types** through generics,
-* resolve scan query options into one native value, and
+* resolve scan query options into one native value,
+* refuse a ``commit()`` inside the ``async with`` block of a batch, and
 * delegate every operation to the native coroutine.
 
 The type parameter of every handle (``T`` / ``V``) is a structural JSON
@@ -25,6 +26,7 @@ from typing import Any, List, Optional, Generic
 
 from typing_extensions import TypeVar
 
+from prosody.batches import _refuse_commit
 from prosody.definition import (
     DequeDefinition,
     MapDefinition,
@@ -121,7 +123,12 @@ class _Handle:
         self._native = native
 
     async def commit(self) -> StoreOutcome:
-        """Durably commit the buffered operations mid-handler."""
+        """Durably commit the buffered operations mid-handler.
+
+        Raises:
+            BatchError: If it runs inside the ``async with`` block of a batch.
+        """
+        _refuse_commit()
         return StoreOutcome(await self._native.commit())
 
     async def rollback(self) -> StoreOutcome:

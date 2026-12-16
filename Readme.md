@@ -803,7 +803,7 @@ class OrderHandler(EventHandler):
 await client.subscribe(OrderHandler(), ROWS)
 ```
 
-Add work to the object only inside the block. A `commit()` and the end of the attempt wait for the block to end. A `commit()` inside the block, or a second block of the same batch inside the first, raises `BatchError` at once.
+Add work to the object only inside the block. A `commit()` and the end of the attempt wait for the block to end. A `commit()` of the context or of a keyed-state handle inside the block, or a second block of the same batch inside the first, raises `BatchError` at once.
 
 The factory can be a class or a sync or async callable, such as `batch(LedgerTx.open)`. A callable can do I/O, such as opening a transaction. Prosody names the batch after the factory's `__qualname__` in errors, logs, and spans.
 
