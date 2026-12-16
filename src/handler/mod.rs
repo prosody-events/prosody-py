@@ -191,14 +191,14 @@ impl PythonHandler {
     }
 
     /// The bridge that the batch factories of this handler use.
-    pub fn bridge(&self) -> &Arc<Bridge> {
+    pub(crate) fn bridge(&self) -> &Arc<Bridge> {
         &self.1.bridge
     }
 
     /// This handler with the batches of its subscription: `definitions` in
     /// order with their core `handles`.
     #[must_use]
-    pub fn with_batches(
+    pub(crate) fn with_batches(
         self,
         definitions: Vec<Py<BatchDefinition>>,
         handles: Vec<ErasedHandle>,

@@ -165,7 +165,7 @@ pub fn optional_byte_size(config: &Bound<PyDict>, field: &str) -> PyResult<Optio
 /// # Errors
 ///
 /// Returns a `PyErr` if the value is not a duration.
-pub fn connections_max_idle(config: &Bound<PyDict>) -> PyResult<Option<Duration>> {
+pub(crate) fn connections_max_idle(config: &Bound<PyDict>) -> PyResult<Option<Duration>> {
     option(config, "kafka_connections_max_idle")?
         .map(|idle| decode_duration(&idle))
         .transpose()

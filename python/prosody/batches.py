@@ -92,6 +92,8 @@ class _Scope(Generic[B]):
     The entry leases the attempt's object. The exit releases the lease, also
     after an error. A commit and the end of the attempt wait for a live lease.
     Prosody does not flush work that you add to the object after the block.
+    The block gives the object itself: a proxy that the exit closes would
+    hide the type and the special methods of the object.
     """
 
     __slots__ = ("_context", "_definition", "_lease")
