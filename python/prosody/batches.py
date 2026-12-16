@@ -64,7 +64,6 @@ class Batch(Protocol):
         the same work again. A repeat must change nothing and succeed. Prosody
         cancels the task of the flush when the time for the flush ends.
         """
-        ...
 
 
 class Mergeable(Batch, Protocol):
@@ -82,7 +81,6 @@ class Mergeable(Batch, Protocol):
         it. The group object must flush the same work, under the same ids, as
         the members do alone.
         """
-        ...
 
 
 class _Scope(Generic[B]):
