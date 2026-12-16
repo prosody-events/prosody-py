@@ -15,6 +15,7 @@ before it commits the source.
 
 import asyncio
 import inspect
+from abc import abstractmethod
 from contextvars import ContextVar
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Callable, Generic, Optional, Protocol
@@ -57,6 +58,7 @@ class Batch(Protocol):
     method.
     """
 
+    @abstractmethod
     async def flush(self) -> None:
         """Make the work durable.
 
@@ -74,6 +76,7 @@ class Mergeable(Batch, Protocol):
     object once. When the group fails, each member flushes alone.
     """
 
+    @abstractmethod
     def merge(self, other: Self) -> None:
         """Add the work of ``other`` to this object, as ``list.extend`` does.
 

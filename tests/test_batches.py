@@ -16,10 +16,12 @@ import pytest
 import tsasync
 
 from prosody import (
+    Batch,
     BatchError,
     Context,
     EventHandler,
     ExciseMessage,
+    Mergeable,
     Message,
     PermanentError,
     Timer,
@@ -159,6 +161,19 @@ def test_definition_converts_host_values():
         batch(Rows, max_size="three")
     with pytest.raises(TypeError):
         batch(Rows, max_wait="soon")
+
+
+def test_a_subclass_must_define_each_protocol_method():
+    class Rows(Batch):
+        pass
+
+    class Group(Mergeable):
+        async def flush(self) -> None:
+            pass
+
+    for incomplete in (Rows, Group):
+        with pytest.raises(TypeError, match="abstract"):
+            incomplete()
 
 
 @pytest.mark.parametrize(
