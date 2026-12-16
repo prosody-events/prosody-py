@@ -83,8 +83,8 @@ def batch(
 ) -> BatchDefinition[B]:
     """Define a batch from a class or a factory.
 
-    ``factory`` makes one object for each key and attempt, and the group
-    object of a group flush. Pass a class to name the methods up front.
+    ``factory`` makes an object at the first access in an attempt, a new one
+    after each ``commit()``, and the group object of a group flush. Pass a class to name the methods up front.
     Prosody then checks them when the client subscribes. A callable may do
     I/O, and an async callable is awaited. Prosody checks the methods of
     each object that a callable makes. See :class:`prosody.Batch` for the
@@ -95,9 +95,10 @@ def batch(
         max_wait: How long an attempt waits for other keys to join its group
             flush. The object then needs ``merge``.
         max_size: The largest size of an object, in the unit of its
-            ``__len__``. An object that reaches it ends its key run.
-        max_messages: The most messages in one object. An object that
-            reaches it ends its key run.
+            ``__len__``. A key run ends after the call that brings an object
+            to this size. The object then flushes alone.
+        max_messages: The most messages in one object. A key run ends after
+            the call that brings an object to this count.
 
     Raises:
         TypeError: If ``factory`` is not callable, or an option value has the

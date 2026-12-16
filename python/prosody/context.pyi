@@ -119,8 +119,8 @@ class Context:
         ``async with context.batch(ROWS) as rows`` gives the object of the
         current attempt. The first block in an attempt makes the object.
         Later blocks, and the later calls of a key run, get the same object
-        until a ``commit()``. Prosody flushes the object once at the end of
-        the attempt.
+        until a ``commit()``. Prosody flushes each object once in an attempt
+        that succeeds: after the handler calls, or earlier at a ``commit()``.
 
         Add work to the object only inside the block. Prosody does not flush
         work that you add after the block. A commit and the end of the attempt
@@ -137,11 +137,12 @@ class Context:
     async def _lease(self, definition: BatchDefinition[B]) -> BatchLease[B]: ...
 
     def send(self, topic: str, key: str, payload: JSONInput) -> None:
-        """Hold a message for ``topic`` and ``key`` until the attempt succeeds.
+        """Hold a message for ``topic`` and ``key``.
 
-        Prosody sends the held messages at the next ``commit()`` or at the end
-        of the attempt. A failed attempt sends nothing. Use the client's
-        ``send`` to send at once.
+        Prosody sends the held messages at the next ``commit()`` or after the
+        handler returns successfully. A failed handler call sends none of the
+        messages that Prosody still holds. Use the client's ``send`` to send
+        at once.
 
         Raises:
             TransientStateError: If the handler call has already returned.
@@ -153,12 +154,13 @@ class Context:
         ...
 
     async def commit(self) -> None:
-        """Save the attempt so far: a checkpoint.
+        """Send the held records, flush the batch objects, and save the keyed state so far.
 
-        The commit flushes the batch objects and sends the held messages so
-        far. It then saves the keyed state and the source offsets. The next
-        ``context.batch`` block gets a new object. A later failure of the
-        attempt does not undo the committed work.
+        A later failure of the attempt does not undo the commit. The retry
+        calls the handler again from the start, on the saved keyed state, so
+        the handler must give the same result when it runs again. The next
+        ``context.batch`` block gets a new object. Prosody still marks the
+        message done only at the end of the attempt.
 
         Raises:
             BatchError: If it runs inside the ``async with`` block of a

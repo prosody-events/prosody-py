@@ -316,7 +316,8 @@ impl Context {
     }
 
     /// Holds a record for `topic` and `key` until the next commit or the end
-    /// of the attempt. A failed attempt sends nothing.
+    /// of the attempt. A failed handler call sends none of the records that
+    /// Prosody still holds.
     ///
     /// # Errors
     ///
@@ -341,8 +342,8 @@ impl Context {
             .map_err(|error| state_error(py, &self.env, &error))
     }
 
-    /// Flushes the held work and the batch objects so far, and saves the
-    /// attempt.
+    /// Sends the held records, flushes the batch objects, and saves the keyed
+    /// state of the attempt so far.
     ///
     /// # Errors
     ///

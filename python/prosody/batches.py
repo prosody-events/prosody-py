@@ -6,9 +6,11 @@ multi-row insert, and one database transaction for many rows.
 
 Define a batch with :func:`prosody.batch`, give the definition to
 ``subscribe``, and use it in a handler with ``async with
-context.batch(ROWS) as rows``. Prosody makes one object for each key and
-attempt. The calls of a key run share the object. Prosody flushes it once,
-before it commits the source.
+context.batch(ROWS) as rows``. The factory makes an object at the first
+access in an attempt. Later accesses in that attempt, and the later calls of
+a key run, get the same object until a ``commit()``. Prosody flushes each
+object once in an attempt that succeeds: after the handler calls, or earlier
+at a ``commit()``.
 
 :class:`Batch` and :class:`Mergeable` list the methods that Prosody calls.
 """
@@ -41,13 +43,17 @@ class Batch(Protocol):
 
     Only ``flush`` is required. Add an optional method when you need it:
 
-    * ``async def pre_flush(self)`` makes the work ready for phase 2.
-      ``flush`` then runs only after the other steps of the attempt succeed.
-      A pre-flush must expire by itself, because a crash can leave it.
-    * ``async def post_flush(self)`` runs after Prosody commits the source.
-      It is best-effort.
-    * ``async def abort(self)`` releases the work of a failed attempt. It is
-      best-effort. Release only work that no flush finished.
+    * ``async def pre_flush(self)`` makes the work ready for the second
+      phase. ``flush`` then runs only after every first-phase step succeeds:
+      the keyed-state changes, the other flushes, and the held records. This
+      is not an atomic commit. A pre-flush must expire by itself, because a
+      crash can leave it.
+    * ``async def post_flush(self)`` runs after Prosody saves the keyed state
+      and marks the message done. It is best-effort.
+    * ``async def abort(self)`` releases the work of an object whose flush
+      did not succeed. An object that flushed gets no abort, also when the
+      attempt then fails. It is best-effort. Release only work that no flush
+      finished.
     * ``def __len__(self)`` gives the size of the work in the unit of
       ``max_size``. A definition with ``max_size`` needs it. Keep it fast,
       with no I/O.
@@ -71,9 +77,10 @@ class Batch(Protocol):
 class Mergeable(Batch, Protocol):
     """A batch whose objects from several keys can flush in one group.
 
-    A definition with ``max_wait`` needs ``merge``. Prosody makes a group
-    object from the factory, merges each member into it, and flushes the group
-    object once. When the group fails, each member flushes alone.
+    A definition with ``max_wait`` needs ``merge``. For a group of two or
+    more keys, Prosody makes a group object from the factory, merges the
+    object of each key into it, and flushes the group object once. When the
+    group fails, each key flushes its own object alone.
     """
 
     @abstractmethod
@@ -82,7 +89,7 @@ class Mergeable(Batch, Protocol):
 
         Change only this object. Copy the work of ``other`` and do not change
         it. The group object must flush the same work, under the same ids, as
-        the members do alone.
+        the objects of its keys do alone.
         """
 
 
