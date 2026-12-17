@@ -10,7 +10,7 @@ strategies, and integrated OpenTelemetry support for distributed tracing.
 - **Kafka Producer**: Idempotent delivery with configurable retries
 - **Timer System**: Persistent scheduled execution backed by Cassandra or in-memory store
 - **Key Runs and Batch Objects**: Process the queued messages of a busy key as one run, and collect the writes of many messages to another system in batch objects that Prosody flushes for you
-- **Quality of Service**: Fair scheduling limits concurrency and prevents failures from starving fresh traffic. Pipeline mode adds deferred retry and monopolization detection
+- **Quality of Service**: Fair scheduling limits concurrency and prevents failures from starving fresh traffic. Pipeline mode adds deferred retry and optional monopolization detection
 - **Distributed Tracing**: OpenTelemetry integration for tracing message flow across services
 - **Backpressure**: Stops reading a partition when handlers fall behind, and bounds fetched and decoded records
 - **Mocking**: In-memory Kafka broker for tests (`mock=True`)
@@ -120,7 +120,7 @@ Prosody enables efficient, parallel processing of Kafka messages while maintaini
 ## Quality of Service
 
 All modes use **fair scheduling** to limit concurrency and distribute execution time. Pipeline mode adds **deferred
-retry** and **monopolization detection**.
+retry** and optional **monopolization detection**.
 
 ### Fair Scheduling (All Modes)
 
