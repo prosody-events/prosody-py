@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/prosody-events/prosody-py/compare/prosody-py-v0.8.0...prosody-py-v0.9.0) (2026-12-17)
+
+
+### Features
+
+* **deps:** upgrade prosody to 0.10.0 ([#68](https://github.com/prosody-events/prosody-py/issues/68)) ([0610fdb](https://github.com/prosody-events/prosody-py/commit/0610fdb1f998bc5f4a92539bbd86b0dd6fa7aab2))
+
 ## [0.8.0](https://github.com/prosody-events/prosody-py/compare/prosody-py-v0.7.0...prosody-py-v0.8.0) (2026-11-17)
 
 
