@@ -10,7 +10,7 @@ batch semantics.
 import asyncio
 import uuid
 from datetime import timedelta
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import pytest
 import tsasync
@@ -36,15 +36,21 @@ from support import DEFAULT_TIMEOUT
 REFUSAL_DEADLINE = 5.0
 
 
-class Log(list):
+class Log:
     """The calls of batch methods. ``changed`` fires at each new call."""
 
     def __init__(self) -> None:
-        super().__init__()
+        self.calls: list = []
         self.changed = tsasync.Event()
 
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.calls)
+
+    def __repr__(self) -> str:
+        return repr(self.calls)
+
     def append(self, call: Any) -> None:
-        super().append(call)
+        self.calls.append(call)
         self.changed.set()
 
     async def until(self, condition: Callable[["Log"], bool]) -> None:
@@ -56,7 +62,7 @@ class Log(list):
             await self.changed.wait()
 
 
-def rows_class(log: list) -> type:
+def rows_class(log: list | Log) -> type:
     """A batch class that records each call into ``log``."""
 
     class Rows:
