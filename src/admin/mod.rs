@@ -31,6 +31,9 @@ impl AdminClient {
     ///   - `bootstrap_servers` - Kafka servers for connection (string or list
     ///     of strings) Can also be set via `PROSODY_BOOTSTRAP_SERVERS`
     ///     environment variable
+    ///   - `kafka_connections_max_idle` - Idle limit of broker connections
+    ///     (duration, optional). Can also be set via
+    ///     `PROSODY_KAFKA_CONNECTIONS_MAX_IDLE`
     ///
     /// # Errors
     ///

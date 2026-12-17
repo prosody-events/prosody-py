@@ -6,6 +6,7 @@ from typing import Optional
 from typing_extensions import TypedDict, assert_type
 
 from prosody import (
+    BatchDefinition,
     Context,
     Demand,
     DemandKind,
@@ -25,6 +26,7 @@ from prosody import (
     StoreOutcome,
     Success,
     Timer,
+    batch,
     deque,
     map,
     message_deque,
@@ -49,6 +51,31 @@ LOG = deque("log")
 TOTALS: MapDefinition[int] = map("totals")
 EVENTS: MessageDequeDefinition[Event] = message_deque("events", capacity=10)
 TAGS: SetDefinition = set("tags", keyset_limit=64)
+
+
+class Rows:
+    def __init__(self) -> None:
+        self.rows: list[Event] = []
+
+    async def flush(self) -> None:
+        pass
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def merge(self, other: "Rows") -> None:
+        self.rows.extend(other.rows)
+
+
+async def open_rows() -> Rows:
+    return Rows()
+
+
+ROWS = batch(Rows, max_size=100, max_messages=10, max_wait=timedelta(milliseconds=50))
+OPENED = batch(open_rows)
+assert_type(ROWS, BatchDefinition[Rows])
+assert_type(OPENED, BatchDefinition[Rows])
+assert_type(ROWS.name, str)
 
 
 @transient(ValueError)
@@ -95,6 +122,13 @@ class Handler(EventHandler[Event, Response]):
         assert_type(await totals.is_empty(), bool)
         assert_type(await totals.commit(), StoreOutcome)
 
+        async with context.batch(ROWS) as rows:
+            assert_type(rows, Rows)
+            rows.rows.append(message.payload)
+        assert_type(context.send("audit", message.key, {"amount": 1}), None)
+        assert_type(context.excise("audit", message.key), None)
+        assert_type(await context.commit(), None)
+
         tags = context.state(TAGS)
         assert_type(tags, SetState)
         await tags.add("a")
@@ -140,6 +174,7 @@ async def subscribe_specialized() -> None:
     async with await ProsodyClient.create(subscribed_topics="orders") as client:
         assert_type(client, ProsodyClient)
         await client.subscribe(Handler())
+        await client.subscribe(Handler(), ROWS, OPENED)
 
 
 async def request_typed(client: ProsodyClient) -> None:

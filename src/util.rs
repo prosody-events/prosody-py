@@ -159,6 +159,18 @@ pub fn optional_byte_size(config: &Bound<PyDict>, field: &str) -> PyResult<Optio
         .map_err(|error| PyValueError::new_err(format!("{field}: {error}")))
 }
 
+/// Reads `kafka_connections_max_idle`: the idle limit of the broker
+/// connections of every Kafka client.
+///
+/// # Errors
+///
+/// Returns a `PyErr` if the value is not a duration.
+pub(crate) fn connections_max_idle(config: &Bound<PyDict>) -> PyResult<Option<Duration>> {
+    option(config, "kafka_connections_max_idle")?
+        .map(|idle| decode_duration(&idle))
+        .transpose()
+}
+
 /// Rejects a call on a client that the current process did not create.
 ///
 /// A forked child inherits the client's memory but not its threads, so the

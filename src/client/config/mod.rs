@@ -7,7 +7,8 @@
 use crate::client::ProsodyClient;
 use crate::state::StateEnv;
 use crate::util::{
-    decode_duration, decode_optional_duration, option, optional_byte_size, string_or_vec,
+    connections_max_idle, decode_duration, decode_optional_duration, option, optional_byte_size,
+    string_or_vec,
 };
 use middleware::{
     build_dedup_config, build_defer_config, build_failure_topic_config,
@@ -117,8 +118,8 @@ fn build_producer_config(config: &Bound<PyDict>) -> PyResult<ProducerConfigurati
         builder.send_timeout(decode_optional_duration(&send_timeout)?);
     }
 
-    if let Some(cache_size) = option(config, "idempotence_cache_size")? {
-        builder.idempotence_cache_size(cache_size.extract::<usize>()?);
+    if let Some(idle) = connections_max_idle(config)? {
+        builder.connections_max_idle(idle);
     }
 
     Ok(builder)
@@ -143,6 +144,11 @@ fn build_consumer_config(config: &Bound<PyDict>) -> PyResult<ConsumerConfigurati
     // Kafka rack (optional); the message loader uses the same rack.
     if let Some(rack) = option(config, "kafka_rack")? {
         builder.rack(Some(rack.extract::<String>()?));
+    }
+
+    // The message loader uses the same idle limit.
+    if let Some(idle) = connections_max_idle(config)? {
+        builder.connections_max_idle(idle);
     }
 
     if let Some(subscribed_topics) = option(config, "subscribed_topics")? {
@@ -219,9 +225,11 @@ fn build_consumer_config(config: &Bound<PyDict>) -> PyResult<ConsumerConfigurati
     // message resolution). Only build a loader configuration if at least one
     // knob is provided, otherwise the consumer keeps its own defaults.
     let loader_cache_size = option(config, "loader_cache_size")?;
+    let loader_cassandra_ttl = option(config, "loader_cassandra_ttl")?;
     let loader_seek_timeout = option(config, "loader_seek_timeout")?;
     let loader_discard_threshold = option(config, "loader_discard_threshold")?;
     if loader_cache_size.is_some()
+        || loader_cassandra_ttl.is_some()
         || loader_seek_timeout.is_some()
         || loader_discard_threshold.is_some()
     {
@@ -229,6 +237,10 @@ fn build_consumer_config(config: &Bound<PyDict>) -> PyResult<ConsumerConfigurati
 
         if let Some(cache_size) = loader_cache_size {
             loader.cache_size(cache_size.extract::<usize>()?);
+        }
+
+        if let Some(ttl) = loader_cassandra_ttl {
+            loader.cassandra_ttl(decode_duration(&ttl)?);
         }
 
         if let Some(seek_timeout) = loader_seek_timeout {

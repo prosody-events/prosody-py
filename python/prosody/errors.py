@@ -81,6 +81,16 @@ class TransientStateError(StateError, TransientError):
     """
 
 
+class BatchError(TransientError):
+    """
+    A batch access that Prosody refused. Examples are a batch that the
+    subscription did not register, a ``commit()`` inside the ``async with``
+    block of a batch, and a second block of the same batch inside the first.
+
+    It is transient, so a setup mistake retries and stays visible.
+    """
+
+
 def create_error_decorator(error_class, exception_types):
     def decorator(func):
         @wraps(func)

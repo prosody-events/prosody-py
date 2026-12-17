@@ -80,6 +80,10 @@ pub(super) fn build_scheduler_config(
         builder.max_concurrency(max_concurrency.extract::<usize>()?);
     }
 
+    if let Some(max_run_length) = option(config, "max_run_length")? {
+        builder.max_run_length(max_run_length.extract::<usize>()?);
+    }
+
     if let Some(failure_weight) = option(config, "scheduler_failure_weight")? {
         builder.failure_weight(failure_weight.extract::<f64>()?);
     }

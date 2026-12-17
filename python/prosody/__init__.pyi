@@ -1,6 +1,8 @@
 from prosody.context import Context as Context
 from prosody.demand import Demand as Demand, DemandKind as DemandKind
+from prosody.batches import Batch as Batch, Mergeable as Mergeable
 from prosody.errors import (
+    BatchError as BatchError,
     EventHandlerError as EventHandlerError,
     PermanentError as PermanentError,
     PermanentStateError as PermanentStateError,
@@ -19,6 +21,8 @@ from typing_extensions import Self
 
 from prosody.prosody import (
     AdminClient as AdminClient,
+    BatchDefinition as BatchDefinition,
+    batch as batch,
     _ProsodyClientApi,
     flush_telemetry as flush_telemetry,
     shutdown_telemetry as shutdown_telemetry,
