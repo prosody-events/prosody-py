@@ -77,10 +77,12 @@ class Batch(Protocol):
 class Mergeable(Batch, Protocol):
     """A batch whose objects from several keys can flush in one group.
 
-    A definition with ``max_wait`` needs ``merge``. For a group of two or
-    more keys, Prosody makes a group object from the factory, merges the
-    object of each key into it, and flushes the group object once. When the
-    group fails, each key flushes its own object alone.
+    Groups start only when the definition also sets ``max_wait``. Without
+    it, Prosody never calls ``merge``. For a group of two or more keys,
+    Prosody makes a group object from the factory, merges the object of
+    each key into it, and flushes the group object once. So ``flush`` must
+    get all its work through ``merge``. When the group fails, each key
+    flushes its own object alone.
     """
 
     @abstractmethod

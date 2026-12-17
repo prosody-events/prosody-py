@@ -59,7 +59,7 @@ class BatchDefinition(Generic[T]):
         ...
 
 class BatchLease(Generic[T]):
-    """The lease of one batch object for one ``async with`` block."""
+    """Gives one batch object to one ``async with`` block."""
 
     @property
     def object(self) -> T: ...
@@ -93,7 +93,10 @@ def batch(
     Args:
         factory: A class, or a sync or async callable that returns an object.
         max_wait: How long an attempt waits for other keys to join its group
-            flush. The object then needs ``merge``.
+            flush. The object then needs ``merge``. A class without
+            ``merge`` fails ``subscribe``. An object without ``merge`` from
+            a factory function fails its event as transient, and Prosody
+            retries the event until you fix the factory.
         max_size: The largest size of an object, in the unit of its
             ``__len__``. A key run ends after the call that brings an object
             to this size. The object then flushes alone.

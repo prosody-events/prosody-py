@@ -24,7 +24,7 @@ The Python client reports values it cannot convert to Prosody types. Prosody val
 | Option / Environment Variable           | Description                                          | Default                |
 |-----------------------------------------|------------------------------------------------------|------------------------|
 | `max_concurrency` / `PROSODY_MAX_CONCURRENCY` | Max messages being processed simultaneously    | 32                     |
-| `max_run_length` / `PROSODY_MAX_RUN_LENGTH` | Max queued messages of one key in one run, from 1 to 512. `1` turns runs off. See [Key runs](#key-runs) | half of `max_uncommitted` (32 with the defaults) |
+| `max_run_length` / `PROSODY_MAX_RUN_LENGTH` | Max queued messages of one key in one run, from 1 to 512. `1` turns runs off. See [Key runs](Readme.md#key-runs) | half of `max_uncommitted` (32 with the defaults) |
 | `max_uncommitted` / `PROSODY_MAX_UNCOMMITTED` | Max decoded messages in flight across all partitions, from 1 to 1,024. A set value must be at least two times a set `max_run_length` | the largest of 64, two times `max_concurrency`, and two times `max_run_length`; at most 1,024 |
 | `timeout` / `PROSODY_TIMEOUT`           | Cancel handler if it runs longer than this. It must be below `stall_threshold`, or the consumer does not start | 80% of stall threshold |
 | `commit_interval` / `PROSODY_COMMIT_INTERVAL` | How often to save progress to Kafka            | 1s                     |
@@ -43,14 +43,6 @@ The Python client reports values it cannot convert to Prosody types. Prosody val
 | `slab_size` / `PROSODY_SLAB_SIZE`       | Timer storage granularity (rarely needs changing)    | 1h                     |
 | `message_spans` / `PROSODY_MESSAGE_SPANS` | Span linking for message execution: `child` (child-of) or `follows_from` | `child` |
 | `timer_spans` / `PROSODY_TIMER_SPANS`   | Span linking for timer execution: `child` (child-of) or `follows_from`   | `follows_from` |
-
-## Key runs
-
-While a handler processes a message, later messages with the same key wait in a queue. A run is a set of queued messages with the same key that Prosody processes together. Prosody still calls the handler once for each message, in order. It saves the keyed-state changes and the offsets of the whole run together, and a batch object collects the work of the whole run.
-
-A run takes only the messages that already wait, up to `max_run_length`. For example, with a value of 32 and 80 messages queued for one key, Prosody processes runs of 32, 32, and 16. An excise record joins a run as a message does. A run ends before a timer, after a call that brings a batch object to its `max_size` or `max_messages`, and before a call that could take the run past half of the handler timeout.
-
-When a later message of a run fails, the messages before it still complete. Prosody saves their keyed state, sends their held records, and marks them done. The failed message then processes alone, and the mode handles its failure as usual. When the first message fails, or the end of the run fails, Prosody processes each message of the run again, one at a time. If the failed message already added work to a batch object, Prosody cannot remove only that work. It then processes the earlier messages again as a shorter run with new batch objects. A shutdown or a terminal error stops the whole run, and its messages process again later. So a handler must accept a second call for the same message, as it already must for a retry. A `commit()` inside such a message can apply again. Held sends and the answers to requests leave at the end of the run or at a `commit()`.
 
 ## Idle broker connections
 

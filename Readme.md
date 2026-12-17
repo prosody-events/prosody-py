@@ -410,11 +410,16 @@ This prevents endless loops where a service consumes its own produced messages.
 
 ## Message Deduplication
 
-Prosody uses the JSON payload's `id` field to detect duplicate messages. When the payload has no `id`, Prosody gives
-each send its own identity. For a consumer group and idempotence version,
-messages with the same ID, key, topic, and partition share a deduplication record. Other messages can arrive between duplicates.
-Prosody skips a duplicate while its record remains in the cache or persistent store. Deduplication is best-effort;
-handlers must remain idempotent.
+Prosody uses the identity of each message to detect duplicate messages. The identity is the `record-id` header. A
+message without the header uses the JSON payload's `id` field, or its Kafka offset without one.
+
+Every record that Prosody sends carries a `record-id` header: the payload's `id` field, or else an identity that Prosody
+makes. You never supply it. A consumer on Prosody 0.10.0 or later uses it to skip a copy of a record that it already
+processed.
+
+For a consumer group and idempotence version, messages with the same identity, key, topic, and partition share a
+deduplication record. Other messages can arrive between duplicates. Prosody skips a duplicate while its record remains
+in the cache or persistent store. Deduplication is best-effort; handlers must remain idempotent.
 
 Deduplication uses a two-tier architecture:
 
@@ -765,7 +770,7 @@ To stop publication, deploy the definition with `published=False`. Keep the defi
 
 While your handler processes a message, later messages with the same key wait in a queue. Prosody can process these queued messages together as one key run. It still calls your handler once for each message, in order. Each call reads the keyed-state changes of the calls before it. Prosody saves the keyed state and marks the messages done once for the whole run, so a key with a backlog clears it faster.
 
-Runs are on by default. `max_run_length` sets the most messages in one run, from 1 to 512. The value 1 turns runs off. The default is half of `max_uncommitted`, which is 32 with the default settings. If you set `max_run_length`, `max_uncommitted` must be at least two times that value, or the consumer does not start. See [Key runs](CONFIGURATION.md#key-runs).
+Runs are on by default. `max_run_length` sets the most messages in one run, from 1 to 512. The value 1 turns runs off. The default is half of `max_uncommitted`, which is 32 with the default settings. If you set `max_run_length`, `max_uncommitted` must be at least two times that value, or the consumer does not start.
 
 A run takes only the messages that already wait. An excise record joins a run as a message does. A run ends before a timer, after a call that brings a batch object to its limit, and before a call that could take the run past half of the handler timeout.
 
@@ -847,11 +852,13 @@ A subscription takes at most 8 batch definitions. A limit of 0, an unknown optio
 
 ### Group flushes
 
-A batch with `merge` can have a `max_wait`. An attempt then waits up to that time for the attempts of other keys to join its group. For a group of two or more keys, Prosody makes a new object from the factory, merges the object of each key into it, and flushes that group object once. A group of one key flushes its own object.
+`merge` alone changes nothing, because groups start only when the batch also sets `max_wait`. Without `max_wait`, the object of each key flushes alone, and Prosody never calls `merge`. With `max_wait`, an attempt can wait up to that time before its flush, so that the attempts of other keys can join its group. For a group of two or more keys, Prosody calls the factory once more and merges the object of each key into that group object. Prosody then flushes the group object once, not the object that your handler wrote to. So `flush` must get all its work through `merge`, never from another field of a key's object, such as a connection or a transaction that it holds.
 
-If the group fails, each key gets its own object back and flushes it alone. A group failure never fails another key. A retry after a failure and a `context.commit()` never join a group. `post_flush` runs on the object of each key, not on the group object.
+A group of one key flushes its own object. If the group fails, each key gets its own object back and flushes it alone. A group failure never fails another key. A retry after a failure and a `context.commit()` never join a group. `post_flush` runs on the object of each key, not on the group object.
 
 `merge` must copy the work of the other object into this object, and change only this object, as `list.extend` does. The group object must flush the same work, under the same ids, as its keys would flush alone.
+
+If a class without `merge` has a `max_wait`, `subscribe` fails at once, and the error names the missing method. If a factory function returns an object without `merge`, its event fails as transient. Prosody logs an error and retries the event until you fix the factory.
 
 No group goes past `max_size` or `max_messages`. An object at a limit flushes alone. `max_wait` must not be above the flush budget. A `max_wait` also needs `max_concurrency` and `max_uncommitted` of at least 4. Otherwise `subscribe` fails.
 
@@ -874,7 +881,8 @@ async def on_message(self, context: Context, message: Message) -> None:
     async with context.batch(ROWS) as rows:
         rows.rows.append(message.payload)
     context.send("order-audit", message.key, {"id": message.payload["id"], "status": "stored"})
-    await context.commit()  # After the block, never inside it
+    await context.commit()  # After the block. The rows and the record are out, even if a later step fails.
+    await notify_warehouse(message.key)  # A later failure does not undo the commit.
 ```
 
 Await all work that uses the context before your handler returns. A batch block, a held send, a `context.commit()`, and a keyed-state handle fail after the handler call returns.
