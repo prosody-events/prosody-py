@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/prosody-events/prosody-py/compare/prosody-py-v0.9.0...prosody-py-v0.9.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* build Linux wheels with secure random number support ([#71](https://github.com/prosody-events/prosody-py/issues/71)) ([75453f7](https://github.com/prosody-events/prosody-py/commit/75453f7a9d48e24debbeae06fe34c6251fff840f))
+
 ## [0.9.0](https://github.com/prosody-events/prosody-py/compare/prosody-py-v0.8.0...prosody-py-v0.9.0) (2026-12-17)
 
 
